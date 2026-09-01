@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { createClient } from '../../lib/supabase/client';
 
 type Article = {
   id: string;
@@ -11,9 +12,11 @@ type Article = {
   published: boolean;
 };
 
-export default function AdminDashboard() {
+export default function DashboardPage() {
+  const supabase = createClient();
   const [articles, setArticles] = useState<Article[]>([]);
   const [loading, setLoading] = useState(true);
+  const [userLabel, setUserLabel] = useState('');
   const router = useRouter();
 
   useEffect(() => {
@@ -22,23 +25,37 @@ export default function AdminDashboard() {
 
   async function load() {
     setLoading(true);
-    const res = await fetch('/api/articles');
-    if (res.ok) {
-      const d = await res.json();
-      setArticles(d.articles || []);
+    const {
+      data: { user }
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      router.push('/login');
+      return;
     }
+
+    setUserLabel(user.user_metadata?.full_name || user.email || '');
+
+    const { data } = await supabase
+      .from('articles')
+      .select('id, title, updated_at, published')
+      .eq('author_id', user.id)
+      .order('updated_at', { ascending: false });
+
+    setArticles(data || []);
     setLoading(false);
   }
 
   async function handleDelete(id: string, title: string) {
     if (!confirm(`Delete "${title || 'untitled'}"? This cannot be undone.`)) return;
-    await fetch(`/api/articles/${id}`, { method: 'DELETE' });
+    await supabase.from('articles').delete().eq('id', id);
     load();
   }
 
   async function handleLogout() {
-    await fetch('/api/admin/logout', { method: 'POST' });
-    router.push('/admin/login');
+    await supabase.auth.signOut();
+    router.push('/login');
+    router.refresh();
   }
 
   return (
@@ -46,7 +63,7 @@ export default function AdminDashboard() {
       <div className="site-header">
         <div>
           <div className="site-title">dashboard</div>
-          <div className="site-sub">manage your entries</div>
+          <div className="site-sub">{userLabel}</div>
         </div>
         <button className="btn ghost small" onClick={handleLogout}>
           sign out
@@ -54,7 +71,7 @@ export default function AdminDashboard() {
       </div>
       <hr className="rule" />
       <div className="toolbar">
-        <Link href="/admin/new" className="btn">
+        <Link href="/dashboard/new" className="btn">
           + new entry
         </Link>
         <Link href="/" className="btn ghost" target="_blank">
@@ -82,7 +99,7 @@ export default function AdminDashboard() {
                 </div>
               </div>
               <div className="admin-card-actions">
-                <Link href={`/admin/edit/${a.id}`} className="btn ghost small">
+                <Link href={`/dashboard/edit/${a.id}`} className="btn ghost small">
                   edit
                 </Link>
                 <button className="btn danger small" onClick={() => handleDelete(a.id, a.title)}>

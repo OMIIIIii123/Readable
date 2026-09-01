@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { getPublicClient } from '../lib/supabase';
+import { createClient } from '../lib/supabase/server';
 
 export const revalidate = 30;
 
@@ -15,10 +15,10 @@ function wordCount(text: string) {
 }
 
 export default async function HomePage() {
-  const supabase = getPublicClient();
+  const supabase = createClient();
   const { data: articles } = await supabase
     .from('articles')
-    .select('id, title, slug, excerpt, tags, updated_at, body')
+    .select('id, title, slug, excerpt, tags, updated_at, body, profiles(full_name, email)')
     .eq('published', true)
     .order('updated_at', { ascending: false });
 
@@ -29,6 +29,9 @@ export default async function HomePage() {
           <div className="site-title">the archive</div>
           <div className="site-sub">writing, indexed</div>
         </div>
+        <Link href="/login" className="btn ghost small">
+          write here
+        </Link>
       </div>
       <hr className="rule" />
 
@@ -39,26 +42,30 @@ export default async function HomePage() {
         </div>
       ) : (
         <div className="card-list">
-          {articles.map((a) => (
-            <Link key={a.id} href={`/articles/${a.slug}`} className="card">
-              <div className="tab">{tabLabel(a.title)}</div>
-              <div className="card-body">
-                <div className="card-title">{a.title}</div>
-                <div className="card-excerpt">{a.excerpt}</div>
-                <div className="card-meta">
-                  <span>
-                    {new Date(a.updated_at).toLocaleDateString(undefined, {
-                      year: 'numeric',
-                      month: 'short',
-                      day: 'numeric'
-                    })}
-                  </span>
-                  <span>{wordCount(a.body)} words</span>
-                  {a.tags && a.tags.length > 0 && <span>{a.tags.join(', ')}</span>}
+          {articles.map((a: any) => {
+            const author = a.profiles?.full_name || a.profiles?.email || 'anonymous';
+            return (
+              <Link key={a.id} href={`/articles/${a.slug}`} className="card">
+                <div className="tab">{tabLabel(a.title)}</div>
+                <div className="card-body">
+                  <div className="card-title">{a.title}</div>
+                  <div className="card-excerpt">{a.excerpt}</div>
+                  <div className="card-meta">
+                    <span>{author}</span>
+                    <span>
+                      {new Date(a.updated_at).toLocaleDateString(undefined, {
+                        year: 'numeric',
+                        month: 'short',
+                        day: 'numeric'
+                      })}
+                    </span>
+                    <span>{wordCount(a.body)} words</span>
+                    {a.tags && a.tags.length > 0 && <span>{a.tags.join(', ')}</span>}
+                  </div>
                 </div>
-              </div>
-            </Link>
-          ))}
+              </Link>
+            );
+          })}
         </div>
       )}
     </div>

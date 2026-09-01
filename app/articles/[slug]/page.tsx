@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { getPublicClient } from '../../../lib/supabase';
+import { createClient } from '../../../lib/supabase/server';
 
 export const revalidate = 30;
 
@@ -9,15 +9,17 @@ function wordCount(text: string) {
 }
 
 export default async function ArticlePage({ params }: { params: { slug: string } }) {
-  const supabase = getPublicClient();
+  const supabase = createClient();
   const { data: article } = await supabase
     .from('articles')
-    .select('*')
+    .select('*, profiles(full_name, email)')
     .eq('slug', params.slug)
     .eq('published', true)
-    .single();
+    .single<any>();
 
   if (!article) return notFound();
+
+  const author = article.profiles?.full_name || article.profiles?.email || 'anonymous';
 
   return (
     <div className="shell">
@@ -26,6 +28,7 @@ export default async function ArticlePage({ params }: { params: { slug: string }
       </Link>
       <div className="reader-title">{article.title}</div>
       <div className="reader-meta">
+        <span>{author}</span>
         <span>
           {new Date(article.created_at).toLocaleDateString(undefined, {
             year: 'numeric',

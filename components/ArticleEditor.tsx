@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { createClient } from '../lib/supabase/client';
 
 type Article = {
   id: string;
@@ -11,7 +12,18 @@ type Article = {
   published: boolean;
 };
 
+function slugify(title: string) {
+  return (
+    title
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '') || 'untitled'
+  );
+}
+
 export default function ArticleEditor({ article }: { article?: Article }) {
+  const supabase = createClient();
   const [title, setTitle] = useState(article?.title || '');
   const [tags, setTags] = useState((article?.tags || []).join(', '));
   const [body, setBody] = useState(article?.body || '');
@@ -26,28 +38,63 @@ export default function ArticleEditor({ article }: { article?: Article }) {
       return;
     }
     setSaving(true);
-    const payload = {
-      title: title.trim(),
-      body,
-      excerpt: body.trim().slice(0, 160),
-      tags: tags.split(',').map((t) => t.trim()).filter(Boolean),
-      published: publishNow
-    };
-    const url = article ? `/api/articles/${article.id}` : '/api/articles';
-    const method = article ? 'PUT' : 'POST';
-    const res = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    setSaving(false);
-    if (res.ok) {
-      router.push('/admin');
-      router.refresh();
-    } else {
-      const d = await res.json();
-      setError(d.error || 'Could not save.');
+
+    const {
+      data: { user }
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      setError('Your session expired — please sign in again.');
+      setSaving(false);
+      return;
     }
+
+    const tagList = tags.split(',').map((t) => t.trim()).filter(Boolean);
+    const excerpt = body.trim().slice(0, 160);
+
+    if (article) {
+      const { error: err } = await supabase
+        .from('articles')
+        .update({
+          title: title.trim() || 'untitled',
+          body,
+          excerpt,
+          tags: tagList,
+          published: publishNow,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', article.id);
+
+      if (err) {
+        setError(err.message);
+        setSaving(false);
+        return;
+      }
+    } else {
+      let slug = slugify(title || 'untitled');
+      const { data: existing } = await supabase.from('articles').select('id').eq('slug', slug);
+      if (existing && existing.length > 0) slug = `${slug}-${Date.now().toString(36)}`;
+
+      const { error: err } = await supabase.from('articles').insert({
+        title: title.trim() || 'untitled',
+        slug,
+        body,
+        excerpt,
+        tags: tagList,
+        published: publishNow,
+        author_id: user.id
+      });
+
+      if (err) {
+        setError(err.message);
+        setSaving(false);
+        return;
+      }
+    }
+
+    setSaving(false);
+    router.push('/dashboard');
+    router.refresh();
   }
 
   return (
@@ -91,7 +138,7 @@ export default function ArticleEditor({ article }: { article?: Article }) {
         <button className="btn ghost" disabled={saving} onClick={() => handleSave(false)}>
           save as draft
         </button>
-        <button className="btn ghost" onClick={() => router.push('/admin')}>
+        <button className="btn ghost" onClick={() => router.push('/dashboard')}>
           cancel
         </button>
       </div>

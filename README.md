@@ -1,111 +1,144 @@
 # The Archive
 
-A publishable article site. You write and manage entries at `/admin`
-(password-protected); anyone can read published entries at `/`. No visitor
-accounts — this is a single-author site, multi-reader.
+A publishable, multi-author article site. Anyone can sign in with Google and
+write their own entries; published entries appear on the public homepage
+with the author's name attached. No password gate anymore — Google sign-in
+replaces it, and Supabase's row-level security enforces that people can only
+edit their own articles.
 
-Stack: Next.js (frontend + API routes) · Supabase (Postgres database, free
-tier) · Vercel (hosting, free tier).
+Stack: Next.js · Supabase (Postgres + Auth) · Vercel.
 
 ---
 
-## 1. Create the database (Supabase — free)
+## 1. If you already have the old (password-based) version deployed
 
-1. Go to https://supabase.com, sign up, and create a new project. Pick any
-   name/region; the free tier is enough for this.
-2. Once the project is ready, open the **SQL Editor** and run:
+This version changes the database shape and removes the password gate
+entirely. Two things to do before anything else:
+
+- In Vercel, you can **delete** these env vars — they're no longer used:
+  `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_PASSWORD`,
+  `SESSION_SECRET`. Only `NEXT_PUBLIC_SUPABASE_URL` and
+  `NEXT_PUBLIC_SUPABASE_ANON_KEY` remain.
+- Any articles you already published under the old password-only admin will
+  have no author attached (`author_id` is null) until you re-save them while
+  signed in.
+
+## 2. Run the migration in Supabase's SQL Editor
 
 ```sql
-create table articles (
-  id uuid primary key default gen_random_uuid(),
-  title text not null default '',
-  slug text unique not null,
-  excerpt text default '',
-  body text not null default '',
-  tags text[] default '{}',
-  published boolean default false,
-  created_at timestamptz default now(),
-  updated_at timestamptz default now()
+-- Table that mirrors auth.users with the public-facing bits (name, email)
+create table if not exists profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  full_name text,
+  email text,
+  avatar_url text
 );
 
-alter table articles enable row level security;
+alter table profiles enable row level security;
+
+create policy "profiles are publicly readable"
+on profiles for select
+using (true);
+
+create policy "users can update their own profile"
+on profiles for update
+using (auth.uid() = id);
+
+-- Auto-create a profile row whenever someone signs up
+create or replace function public.handle_new_user()
+returns trigger as $$
+begin
+  insert into public.profiles (id, full_name, email, avatar_url)
+  values (
+    new.id,
+    new.raw_user_meta_data->>'full_name',
+    new.email,
+    new.raw_user_meta_data->>'avatar_url'
+  );
+  return new;
+end;
+$$ language plpgsql security definer;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute procedure public.handle_new_user();
+
+-- Link articles to their author
+alter table articles add column if not exists author_id uuid references auth.users(id);
+
+-- Replace the old single-policy setup with per-owner rules
+drop policy if exists "public can read published articles" on articles;
 
 create policy "public can read published articles"
 on articles for select
 using (published = true);
+
+create policy "authors can read their own drafts too"
+on articles for select
+using (auth.uid() = author_id);
+
+create policy "authors can create their own articles"
+on articles for insert
+with check (auth.uid() = author_id);
+
+create policy "authors can update their own articles"
+on articles for update
+using (auth.uid() = author_id);
+
+create policy "authors can delete their own articles"
+on articles for delete
+using (auth.uid() = author_id);
 ```
 
-   This creates the table and locks it down so anonymous visitors can only
-   ever read rows where `published = true`. Your admin writes bypass this
-   using the service role key (below), which never reaches the browser.
+This is what actually enforces "users can only edit their own stories" — not
+the app's UI, the database itself. Even a modified request can't bypass it.
 
-3. In **Project Settings → API**, copy four values — you'll need them in
-   step 3:
-   - `Project URL` → used for both `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_URL`
-   - `anon public` key → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-   - `service_role` key → `SUPABASE_SERVICE_ROLE_KEY` (keep this one secret —
-     don't commit it, don't share it)
+## 3. Set up Google sign-in
 
-## 2. Push this project to GitHub
+Two places need configuring, in this order — Google first, since Supabase
+needs the credentials it produces.
 
-1. Create a new, empty repository on GitHub (public or private, doesn't
-   matter).
-2. From this folder:
+### 3a. Google Cloud Console
 
-```bash
-git init
-git add .
-git commit -m "initial commit"
-git branch -M main
-git remote add origin <your-repo-url>
-git push -u origin main
-```
+1. Go to https://console.cloud.google.com and create a project (or use an
+   existing one).
+2. **APIs & Services → OAuth consent screen** — set it up for External
+   users, fill in an app name and your email. You don't need Google's
+   verification for this to work with a small number of users.
+3. **APIs & Services → Credentials → Create Credentials → OAuth client ID**.
+   - Application type: **Web application**
+   - Authorized redirect URIs — add exactly:
+     `https://gyeffhuhwbmonqlaphxq.supabase.co/auth/v1/callback`
+     (your Supabase project ref, not your Vercel domain — Supabase handles
+     the OAuth handshake itself)
+4. Copy the **Client ID** and **Client Secret** it gives you.
 
-## 3. Deploy to Vercel (free)
+### 3b. Supabase
 
-1. Go to https://vercel.com, sign up with your GitHub account.
-2. Click **Add New → Project**, and import the repository you just pushed.
-3. Before deploying, open **Environment Variables** and add all six from
-   `.env.example`:
-   - `NEXT_PUBLIC_SUPABASE_URL`
-   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-   - `SUPABASE_URL`
-   - `SUPABASE_SERVICE_ROLE_KEY`
-   - `ADMIN_PASSWORD` — pick your own password
-   - `SESSION_SECRET` — generate one locally with `openssl rand -hex 32`,
-     or any long random string
-4. Click **Deploy**. In a couple of minutes you'll have a live URL like
-   `https://your-project.vercel.app`.
+1. **Authentication → Providers → Google** — toggle it on, paste in the
+   Client ID and Client Secret from step 3a, save.
+2. **Authentication → URL Configuration**:
+   - Site URL: your production Vercel URL (e.g.
+     `https://marginalia.vercel.app`)
+   - Redirect URLs: add `https://marginalia.vercel.app/auth/callback` (and
+     `http://localhost:3000/auth/callback` if you'll run this locally too)
 
-That's it — it's live. Visit `/admin/login`, sign in with your
-`ADMIN_PASSWORD`, and write your first entry. Every future `git push` to
-`main` auto-redeploys.
+## 4. Deploy
 
-## 4. Optional: a real domain
-
-Vercel gives you a free `.vercel.app` subdomain out of the box. If you want
-`yourname.com` instead, buy a domain anywhere (Namecheap, Google Domains,
-etc.) and add it under the project's **Settings → Domains** in Vercel —
-free to connect, you only pay the domain registrar.
+Same as before — push to GitHub, import into Vercel, set the two env vars
+from `.env.example`, deploy. No admin password to configure anymore.
 
 ---
 
-## Local development
+## How it works now
 
-```bash
-npm install
-cp .env.example .env.local   # fill in the same six values
-npm run dev
-```
-
-Visit `http://localhost:3000`. Admin is at `http://localhost:3000/admin`.
-
-## How writing works
-
-- `/admin/new` — write a new entry, then **publish** (goes live immediately)
-  or **save as draft** (stays hidden from `/`).
-- `/admin` — see everything you've written, edit or delete any entry.
-- Editing a published entry updates it live; there's no separate preview
-  step — publish means public now.
-- Fully usable from a phone browser — the admin forms are the same
-  responsive layout as the public site.
+- `/` — public homepage, shows published articles with author name
+- `/login` — "Continue with Google"
+- `/dashboard` — shows only the signed-in user's own articles (drafts and
+  published)
+- `/dashboard/new`, `/dashboard/edit/[id]` — write and edit, scoped to
+  whoever's signed in
+- There is no moderation step — anything anyone publishes goes live on `/`
+  immediately. If you want a review step later, that's a `status` column
+  and one filter change, not a rebuild.
