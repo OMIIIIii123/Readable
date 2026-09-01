@@ -10,8 +10,10 @@ function tabLabel(title: string) {
   return (words[0][0] + words[1][0]).toUpperCase();
 }
 
-function wordCount(text: string) {
-  return (text || '').trim().split(/\s+/).filter(Boolean).length;
+function readingTime(text: string) {
+  const words = (text || '').trim().split(/\s+/).filter(Boolean).length;
+  const minutes = Math.max(1, Math.round(words / 200));
+  return `${minutes} min read`;
 }
 
 export default async function HomePage() {
@@ -59,7 +61,7 @@ export default async function HomePage() {
                         day: 'numeric'
                       })}
                     </span>
-                    <span>{wordCount(a.body)} words</span>
+                    <span>{readingTime(a.body)}</span>
                     {a.tags && a.tags.length > 0 && <span>{a.tags.join(', ')}</span>}
                   </div>
                 </div>

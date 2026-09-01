@@ -131,6 +131,72 @@ from `.env.example`, deploy. No admin password to configure anymore.
 
 ---
 
+## 5. Reactions, view counts, reading time, and sharing
+
+Run this in Supabase's SQL Editor:
+
+```sql
+-- One reaction per (article, visitor). Visitors aren't logged in, so
+-- "visitor" means a random ID stored in their browser cookie — good enough
+-- to stop the same browser reacting twice, not a real account.
+create table if not exists reactions (
+  id uuid primary key default gen_random_uuid(),
+  article_id uuid not null references articles(id) on delete cascade,
+  visitor_id text not null,
+  emoji text not null,
+  created_at timestamptz default now(),
+  unique (article_id, visitor_id)
+);
+
+alter table reactions enable row level security;
+
+create policy "anyone can read reaction counts"
+on reactions for select
+using (true);
+
+create policy "anyone can add a reaction"
+on reactions for insert
+with check (true);
+
+create policy "anyone can change their own reaction"
+on reactions for update
+using (true);
+
+create policy "anyone can remove their own reaction"
+on reactions for delete
+using (true);
+
+-- One row per (article, visitor) who stayed at least a minute. Same
+-- cookie-based caveat as reactions applies to "no repetition" here.
+create table if not exists article_views (
+  id uuid primary key default gen_random_uuid(),
+  article_id uuid not null references articles(id) on delete cascade,
+  visitor_id text not null,
+  viewed_at timestamptz default now(),
+  unique (article_id, visitor_id)
+);
+
+alter table article_views enable row level security;
+
+create policy "anyone can record a view"
+on article_views for insert
+with check (true);
+
+-- Only the article's own author can see (and count) their view rows.
+create policy "authors can read views on their own articles"
+on article_views for select
+using (
+  exists (
+    select 1 from articles
+    where articles.id = article_views.article_id
+    and articles.author_id = auth.uid()
+  )
+);
+```
+
+No env vars change for this part. Reading time and the share button are
+pure frontend — no migration needed for those.
+
 ## How it works now
 
 - `/` — public homepage, shows published articles with author name

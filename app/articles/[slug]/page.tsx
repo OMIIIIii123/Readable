@@ -1,11 +1,14 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { createClient } from '../../../lib/supabase/server';
+import ArticleEngagement from '../../../components/ArticleEngagement';
 
 export const revalidate = 30;
 
-function wordCount(text: string) {
-  return (text || '').trim().split(/\s+/).filter(Boolean).length;
+function readingTime(text: string) {
+  const words = (text || '').trim().split(/\s+/).filter(Boolean).length;
+  const minutes = Math.max(1, Math.round(words / 200));
+  return `${minutes} min read`;
 }
 
 export default async function ArticlePage({ params }: { params: { slug: string } }) {
@@ -36,7 +39,7 @@ export default async function ArticlePage({ params }: { params: { slug: string }
             day: 'numeric'
           })}
         </span>
-        <span>{wordCount(article.body)} words</span>
+        <span>{readingTime(article.body)}</span>
       </div>
       <div className="reader-body">{article.body}</div>
       {article.tags && article.tags.length > 0 && (
@@ -48,6 +51,7 @@ export default async function ArticlePage({ params }: { params: { slug: string }
           ))}
         </div>
       )}
+      <ArticleEngagement articleId={article.id} slug={params.slug} title={article.title} />
     </div>
   );
 }

@@ -10,6 +10,7 @@ type Article = {
   title: string;
   updated_at: string;
   published: boolean;
+  views?: number;
 };
 
 export default function DashboardPage() {
@@ -42,7 +43,15 @@ export default function DashboardPage() {
       .eq('author_id', user.id)
       .order('updated_at', { ascending: false });
 
-    setArticles(data || []);
+    // RLS only allows reading view rows for articles you own, so this is
+    // already scoped to just this writer's own articles.
+    const { data: viewRows } = await supabase.from('article_views').select('article_id');
+    const viewCounts: Record<string, number> = {};
+    (viewRows || []).forEach((v: any) => {
+      viewCounts[v.article_id] = (viewCounts[v.article_id] || 0) + 1;
+    });
+
+    setArticles((data || []).map((a) => ({ ...a, views: viewCounts[a.id] || 0 })));
     setLoading(false);
   }
 
@@ -89,20 +98,29 @@ export default function DashboardPage() {
       ) : (
         <div className="card-list">
           {articles.map((a) => (
-            <div key={a.id} className="card admin-card">
+            <div
+              key={a.id}
+              className="card admin-card"
+              style={{ cursor: 'pointer' }}
+              onClick={() => router.push(`/dashboard/edit/${a.id}`)}
+            >
               <div className="tab">{a.published ? 'pub' : 'drf'}</div>
               <div className="card-body">
                 <div className="card-title">{a.title || 'untitled'}</div>
                 <div className="card-meta">
                   <span>{new Date(a.updated_at).toLocaleDateString()}</span>
                   <span>{a.published ? 'published' : 'draft'}</span>
+                  {a.published && <span>{a.views ?? 0} visits (1+ min)</span>}
                 </div>
               </div>
               <div className="admin-card-actions">
-                <Link href={`/dashboard/edit/${a.id}`} className="btn ghost small">
-                  edit
-                </Link>
-                <button className="btn danger small" onClick={() => handleDelete(a.id, a.title)}>
+                <button
+                  className="btn danger small"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDelete(a.id, a.title);
+                  }}
+                >
                   delete
                 </button>
               </div>

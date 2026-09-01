@@ -97,6 +97,12 @@ a { color: inherit; text-decoration: none; }
 
 .error-text { font-size: 13px; color: var(--rust); margin-top: 10px; }
 
+.engagement { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.reactions-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.reaction-btn { display: flex; align-items: center; gap: 6px; background: var(--paper-raised); border: 1px solid var(--line); border-radius: 20px; padding: 7px 13px; cursor: pointer; font-size: 15px; }
+.reaction-btn.active { background: var(--moss-soft); border-color: var(--moss); }
+.reaction-count { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--ink-soft); }
+
 @media (max-width: 480px) {
   .shell { padding: 24px 16px 80px; }
   .site-title { font-size: 24px; }
