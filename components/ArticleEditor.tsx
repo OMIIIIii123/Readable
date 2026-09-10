@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '../lib/supabase/client';
 
@@ -29,7 +29,18 @@ export default function ArticleEditor({ article }: { article?: Article }) {
   const [body, setBody] = useState(article?.body || '');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
   const router = useRouter();
+
+  // Lock the background from scrolling while the writing view covers the
+  // screen, so the blurred page underneath doesn't drift.
+  useEffect(() => {
+    document.body.style.overflow = focusMode ? 'hidden' : '';
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [focusMode]);
 
   async function handleSave(publishNow: boolean) {
     setError('');
@@ -122,12 +133,26 @@ export default function ArticleEditor({ article }: { article?: Article }) {
       />
 
       <span className="field-label">body</span>
-      <textarea
-        className="input-body"
-        value={body}
-        onChange={(e) => setBody(e.target.value)}
-        placeholder="start writing…"
-      />
+      <div className="body-field">
+        {focusMode && <div className="focus-backdrop" onClick={() => bodyRef.current?.blur()} />}
+        <textarea
+          ref={bodyRef}
+          className={focusMode ? 'input-body-focused' : 'input-body'}
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          onFocus={() => setFocusMode(true)}
+          onBlur={() => setFocusMode(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') bodyRef.current?.blur();
+          }}
+          placeholder="start writing…"
+        />
+        {focusMode && (
+          <button className="focus-done-btn" onClick={() => bodyRef.current?.blur()}>
+            done
+          </button>
+        )}
+      </div>
 
       {error && <div className="error-text">{error}</div>}
 
